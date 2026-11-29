@@ -301,6 +301,10 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
 .links { display: flex; flex-wrap: wrap; gap: 24px; }
 .stage .note { margin: 6px 0 18px; }
 .pair { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }
+#h-mode { margin-bottom: 18px; }
+#h-mine > .weeks { margin-top: 2px; }
+.sess .d .dot { display: inline-block; margin-right: 8px; vertical-align: middle; }
+#feed-more { margin-top: 16px; }
 .newex { margin-top: 10px; border: 1px dashed var(--line); border-radius: 12px; }
 .newex summary, .exset summary { display: flex; align-items: center; cursor: pointer; list-style: none; }
 .newex summary::-webkit-details-marker, .exset summary::-webkit-details-marker { display: none; }
@@ -452,13 +456,26 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   </section>
 
   <section id="v-historique" class="view" hidden>
-    <div class="weeks" id="weeks"></div>
-    <div class="label">Séances</div>
-    <div id="sessions"></div>
+    <div class="seg" id="h-mode" role="group" aria-label="Affichage de l’historique">
+      <button type="button" data-mode="mine">Mes séances</button>
+      <button type="button" data-mode="group">Fil du groupe</button>
+    </div>
+    <div id="h-mine">
+      <div class="weeks" id="weeks"></div>
+      <div class="label">Séances</div>
+      <div id="sessions"></div>
+    </div>
+    <div id="h-group" hidden>
+      <div class="label">Dernières séances envoyées</div>
+      <div id="feed"></div>
+      <button type="button" class="btn small ghost" id="feed-more" hidden>Voir plus</button>
+    </div>
     <div class="links">
       <button type="button" class="reset" id="refresh">Actualiser</button>
+      <button type="button" class="reset" id="hard-refresh">Forcer la mise à jour</button>
       <button type="button" class="reset" id="logout">Se déconnecter</button>
     </div>
+    <p class="note" id="ver"></p>
   </section>
 
   <section id="v-progres" class="view" hidden>
@@ -508,6 +525,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
 
   /* ---------- Constantes et petits outils ---------- */
   var DAY = 864e5;
+  var APP_VERSION = 'v6 · 29 nov. 2026';
   // Projet Supabase. Ces deux valeurs sont publiques par conception : la protection des données
   // repose sur les règles de sécurité (RLS) de la base, pas sur le secret de cette clé.
   var SUPABASE_URL = 'https://oojdtyxodkhvoxeiojnd.supabase.co';
@@ -779,7 +797,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   }
 
   /* ---------- État de l'interface ---------- */
-  var state = { user: 'a', view: 'seance', ex: null, weight: 20, reps: 8, metric: 'e1rm', period: 8, cmp: 'all' };
+  var state = { user: 'a', view: 'seance', ex: null, weight: 20, reps: 8, metric: 'e1rm', period: 8, cmp: 'all', hmode: 'mine', feedN: 20 };
   var stage = 'load', offline = false, lastRefresh = 0;
 
   function periodStart() { return state.period === 0 ? 0 : Date.now() - state.period * 7 * DAY; }
@@ -1060,6 +1078,13 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   /* ---------- Rendu : historique ---------- */
   function renderHistorique() {
     var u = state.user;
+    $('#ver').textContent = 'Version ' + APP_VERSION + ' · Personnes vues par l’app : ' +
+      ['a'].concat(othersKeys()).map(nameOf).join(', ');
+    var grp = state.hmode === 'group';
+    $('#h-mine').hidden = grp;
+    $('#h-group').hidden = !grp;
+    $$('#h-mode button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === state.hmode)); });
+    if (grp) { renderFeed(); return; }
     var sessions = store.sessionsOf(u).slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
     var prs = prSetIds(u);
     var ws = weekStart(iso(new Date()));
@@ -1087,6 +1112,40 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
         '<span class="m">' + groups.size + ' exercice' + (groups.size > 1 ? 's' : '') + ' · ' + s.sets.length + ' séries</span>' +
         '<span class="t">' + fmt(tonnage(s.sets) / 1000, 1) + '<small>t</small></span></summary><div class="body">' + body + '</div></details>';
     }).join('');
+  }
+
+  /* ---------- Rendu : fil du groupe ---------- */
+  // Les séances envoyées de tout le monde, de la plus récente à la plus ancienne (ton brouillon n'en fait pas partie).
+  function renderFeed() {
+    var all = store.data.sessions.filter(function (s) { return s.pushed && s.sets.length; })
+      .sort(function (p, q) {
+        if (p.date !== q.date) return p.date < q.date ? 1 : -1;
+        return (q.pushedAt || '') > (p.pushedAt || '') ? 1 : -1;
+      });
+    var more = $('#feed-more');
+    if (!all.length) {
+      $('#feed').innerHTML = '<div class="empty">Aucune séance envoyée pour l’instant. Elles apparaîtront ici dès que quelqu’un en envoie une.</div>';
+      more.hidden = true;
+      return;
+    }
+    var shown = all.slice(0, state.feedN), prsBy = {};
+    $('#feed').innerHTML = shown.map(function (s) {
+      var prs = prsBy[s.user] || (prsBy[s.user] = prSetIds(s.user));
+      var groups = byExercise(s.sets), body = '', zones = [];
+      groups.forEach(function (sets, ex) {
+        var hasPr = sets.some(function (x) { return prs.has(x.id); });
+        var g = groupOf(ex);
+        if (zones.indexOf(g) < 0) zones.push(g);
+        body += '<div class="exline"><span class="n">' + esc(exName(ex)) + (hasPr ? ' <span class="pr">PR</span>' : '') +
+          '</span><span class="s">' + esc(fmtSets(sets)) + '</span></div>';
+      });
+      var prCount = s.sets.filter(function (x) { return prs.has(x.id); }).length;
+      return '<details class="sess"><summary><span class="d"><span class="dot" style="--c:' + colorOf(s.user) + '"></span>' +
+        esc(nameOf(s.user)) + (s.user === 'a' ? ' <span class="pill">Toi</span>' : '') + (prCount ? ' <span class="pr">PR</span>' : '') + '</span>' +
+        '<span class="m">' + esc(fmtDay(s.date)) + ' · ' + esc(zones.join(', ')) + ' · ' + s.sets.length + ' série' + (s.sets.length > 1 ? 's' : '') + '</span>' +
+        '<span class="t">' + fmt(tonnage(s.sets) / 1000, 1) + '<small>t</small></span></summary><div class="body">' + body + '</div></details>';
+    }).join('');
+    more.hidden = all.length <= shown.length;
   }
 
   /* ---------- Rendu : progrès ---------- */
@@ -1439,6 +1498,26 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   });
   $('#retry').addEventListener('click', function () { if (sb) init(); else location.reload(); });
   $('#refresh').addEventListener('click', function () { softRefresh(true); });
+  $('#h-mode').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-mode]');
+    if (b) { state.hmode = b.dataset.mode; renderHistorique(); }
+  });
+  $('#feed-more').addEventListener('click', function () { state.feedN += 20; renderFeed(); });
+  // Vide le cache de l'app (service worker et fichiers) puis recharge : utile quand un téléphone garde une ancienne version.
+  $('#hard-refresh').addEventListener('click', async function () {
+    toast('Mise à jour en cours…');
+    try {
+      if ('serviceWorker' in navigator) {
+        var regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(function (r) { return r.unregister(); }));
+      }
+      if (window.caches) {
+        var keys = await caches.keys();
+        await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+      }
+    } catch (e) { /* ignoré */ }
+    location.replace(location.pathname + '?u=' + Date.now());
+  });
   $('#logout').addEventListener('click', function () { logout(); });
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible' && stage === 'app' && Date.now() - lastRefresh > 30000) softRefresh(false);
