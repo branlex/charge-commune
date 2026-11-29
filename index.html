@@ -332,6 +332,8 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
 }
 .fine-btn:active { transform: scale(.97); }
 .uni-note { margin-top: 14px; font-size: 13px; color: var(--muted); }
+.hfilter { margin: 12px 0 0; }
+.hfilter .sel { width: 100%; }
 #c-pick .label { margin-top: 4px; }
 #c-pick[hidden] + .label { margin-top: 4px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -410,6 +412,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
           <select class="sel" id="new-group"></select>
         </div>
         <label class="check"><input type="checkbox" id="new-bw"><span>Poids du corps<small>Le poids saisi sera un lest ajouté (0 = sans lest).</small></span></label>
+        <label class="check"><input type="checkbox" id="new-timed"><span>Au temps<small>C’est la durée qui compte, pas le poids (gainage, planche, suspension…).</small></span></label>
         <label class="check"><input type="checkbox" id="new-uni"><span>Unilatéral (un côté à la fois)<small>Tu saisis une seule série, elle compte pour les deux côtés dans les calculs.</small></span></label>
         <button type="submit" class="btn small">Ajouter l’exercice</button>
       </form>
@@ -424,10 +427,11 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
             <select class="sel" id="ex-group"></select>
           </div>
           <label class="check"><input type="checkbox" id="bw"><span>Poids du corps<small>Le poids saisi devient un lest ajouté (0 = sans lest).</small></span></label>
+          <label class="check"><input type="checkbox" id="timed"><span>Au temps<small>Tu saisis une durée à la place du poids et des répétitions.</small></span></label>
           <label class="check"><input type="checkbox" id="uni"><span>Unilatéral (un côté à la fois)<small>Une seule série saisie compte pour les deux côtés (tonnage doublé).</small></span></label>
         </div>
       </details>
-      <div class="field">
+      <div class="field" id="fld-w">
         <label class="field-label" for="in-w" id="lbl-w">Poids <span class="unit">(kg)</span></label>
         <div class="stepper">
           <button type="button" class="step-btn" data-w="-2.5" aria-label="Moins 2,5 kilos">−</button>
@@ -439,7 +443,19 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
           <button type="button" class="fine-btn" data-w="0.5" aria-label="Plus 500 grammes">+0,5</button>
         </div>
       </div>
-      <div class="field">
+      <div class="field" id="fld-d" hidden>
+        <label class="field-label" for="in-d">Durée <span class="unit">(min:sec)</span></label>
+        <div class="stepper">
+          <button type="button" class="step-btn" data-d="-5" aria-label="Moins 5 secondes">−</button>
+          <input class="num" id="in-d" type="text" inputmode="numeric" enterkeyhint="done" placeholder="0:30">
+          <button type="button" class="step-btn" data-d="5" aria-label="Plus 5 secondes">+</button>
+        </div>
+        <div class="fine" role="group" aria-label="Ajustement de la durée">
+          <button type="button" class="fine-btn" data-d="-30" aria-label="Moins 30 secondes">−30 s</button>
+          <button type="button" class="fine-btn" data-d="30" aria-label="Plus 30 secondes">+30 s</button>
+        </div>
+      </div>
+      <div class="field" id="fld-r">
         <label class="field-label" for="in-r">Répétitions</label>
         <div class="stepper">
           <button type="button" class="step-btn" data-r="-1" aria-label="Moins une répétition">−</button>
@@ -459,6 +475,10 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     <div class="seg" id="h-mode" role="group" aria-label="Affichage de l’historique">
       <button type="button" data-mode="mine">Mes séances</button>
       <button type="button" data-mode="group">Fil du groupe</button>
+    </div>
+    <div class="hfilter">
+      <label class="field-label" for="h-filter">Groupe musculaire</label>
+      <select class="sel" id="h-filter" aria-label="Filtrer l’historique par groupe musculaire"></select>
     </div>
     <div id="h-mine">
       <div class="weeks" id="weeks"></div>
@@ -525,7 +545,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
 
   /* ---------- Constantes et petits outils ---------- */
   var DAY = 864e5;
-  var APP_VERSION = 'v6 · 29 nov. 2026';
+  var APP_VERSION = 'v7 · 29 nov. 2026';
   // Projet Supabase. Ces deux valeurs sont publiques par conception : la protection des données
   // repose sur les règles de sécurité (RLS) de la base, pas sur le secret de cette clé.
   var SUPABASE_URL = 'https://oojdtyxodkhvoxeiojnd.supabase.co';
@@ -543,6 +563,11 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   var VIEWS = ['seance', 'historique', 'progres', 'comparer'];
   // Pour un exercice au poids du corps : « 1RM » devient le max de répétitions, la charge est le lest ajouté.
   function metricsFor(ex) {
+    if (isTimed(ex)) return {
+      e1rm: { label: 'Durée max', key: 'e1rm', unit: '', f: fmtDur },
+      maxW: { label: 'Durée moyenne', key: 'maxW', unit: '', f: fmtDur },
+      vol: { label: 'Temps total', key: 'vol', unit: '', f: fmtDur }
+    };
     return isBw(ex)
       ? {
         e1rm: { label: 'Reps max', key: 'e1rm', unit: 'reps' },
@@ -594,8 +619,35 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   function uid() { return 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   function parseNum(v) { return parseFloat(String(v).replace(',', '.').replace(/[^0-9.\-]/g, '')); }
   function e1rm(w, r) { return r <= 1 ? w : w * (1 + r / 30); }
+  // Durées : stockées en secondes. Affichage « 45 s », « 1:30 », « 1h05 ».
+  function fmtDur(sec) {
+    sec = Math.round(Number(sec) || 0);
+    if (sec < 60) return sec + ' s';
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = sec % 60;
+    if (h) return h + 'h' + String(m).padStart(2, '0');
+    return m + ':' + String(r).padStart(2, '0');
+  }
+  function fmtClock(sec) {
+    sec = Math.max(0, Math.round(Number(sec) || 0));
+    return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+  }
+  // Accepte « 1:30 », « 90 », « 45s », « 1m30 », « 1 min 30 ».
+  function parseDur(v) {
+    var t = String(v).trim().toLowerCase().replace(',', '.'), m;
+    if ((m = t.match(/^(\d+):(\d{1,2})$/))) return Number(m[1]) * 60 + Number(m[2]);
+    if ((m = t.match(/^(\d+)\s*(?:m|min)\s*(\d+)?\s*s?$/))) return Number(m[1]) * 60 + Number(m[2] || 0);
+    if ((m = t.match(/^(\d+(?:\.\d+)?)\s*s?$/))) return Math.round(Number(m[1]));
+    return NaN;
+  }
   // Un exercice unilatéral se saisit en une seule série qui compte pour les deux côtés : tonnage doublé.
   function tonnage(sets) { return sets.reduce(function (a, s) { return a + s.weight * s.reps * sideFactor(s.exercise); }, 0); }
+  // Total affiché à droite d'une séance : tonnage, ou temps cumulé si la séance ne contient que du gainage.
+  function sessTotal(s) {
+    var ton = tonnage(s.sets);
+    if (ton > 0) return fmt(ton / 1000, 1) + '<small>t</small>';
+    var sec = s.sets.reduce(function (a, x) { return a + (x.dur || 0) * sideFactor(x.exercise); }, 0);
+    return sec ? fmtDur(sec) : '0<small>t</small>';
+  }
   function byExercise(sets) {
     var m = new Map();
     sets.forEach(function (s) {
@@ -610,6 +662,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
       var g = groups[groups.length - 1];
       if (g && g.w === s.weight) g.r.push(s.reps); else groups.push({ w: s.weight, r: [s.reps] });
     });
+    if (sets.length && isTimed(sets[0].exercise)) return sets.map(function (x) { return fmtDur(x.dur); }).join(' · ');
     var bw = sets.length && isBw(sets[0].exercise);
     return groups.map(function (g) {
       var load = bw ? (g.w ? '+' + fmt(g.w) + ' kg' : 'PC') : fmt(g.w) + ' kg';
@@ -637,11 +690,11 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
       var me = this.meId;
       this.profiles = raw.profiles || [];
       this.exercises = (raw.exercises || []).map(function (e) {
-        return { id: e.id, name: e.name, bw: !!e.bw, uni: !!e.unilateral, group: e.muscle_group || null };
+        return { id: e.id, name: e.name, bw: !!e.bw, uni: !!e.unilateral, timed: !!e.timed, group: e.muscle_group || null };
       });
       this.server = (raw.sessions || []).map(function (r) {
         var sets = (r.sets || []).slice().sort(function (p, q) { return p.position - q.position; }).map(function (x) {
-          return { id: x.id, exercise: x.exercise_id, weight: Number(x.weight), reps: x.reps };
+          return { id: x.id, exercise: x.exercise_id, weight: Number(x.weight), reps: x.reps, dur: x.duration_s || null };
         });
         return { id: r.id, user: r.user_id === me ? 'a' : r.user_id, date: r.date, pushed: true, pushedAt: r.pushed_at, sets: sets };
       });
@@ -658,8 +711,8 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     refresh: async function () {
       var out = await Promise.all([
         sb.from('profiles').select('id,name'),
-        sb.from('exercises').select('id,name,bw,muscle_group,unilateral').order('name'),
-        sb.from('sessions').select('id,user_id,date,pushed_at,sets(id,exercise_id,position,weight,reps)').order('date')
+        sb.from('exercises').select('id,name,bw,muscle_group,unilateral,timed').order('name'),
+        sb.from('sessions').select('id,user_id,date,pushed_at,sets(id,exercise_id,position,weight,reps,duration_s)').order('date')
       ]);
       for (var i = 0; i < out.length; i++) if (out[i].error) throw out[i].error;
       var raw = { profiles: out[0].data, exercises: out[1].data, sessions: out[2].data };
@@ -681,7 +734,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
       var sv = this.server.find(function (s) { return s.user === 'a' && s.date === t; });
       this.draft = {
         date: t,
-        sets: sv ? sv.sets.map(function (x) { return { id: x.id, exercise: x.exercise, weight: x.weight, reps: x.reps }; }) : []
+        sets: sv ? sv.sets.map(function (x) { return { id: x.id, exercise: x.exercise, weight: x.weight, reps: x.reps, dur: x.dur || null }; }) : []
       };
       return this.draft;
     },
@@ -692,9 +745,9 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
       var t = iso(new Date());
       return this.data.sessions.find(function (s) { return s.user === u && s.date === t; }) || null;
     },
-    addSet: function (u, ex, weight, reps) {
+    addSet: function (u, ex, weight, reps, dur) {
       var d = this.ensureDraft();
-      var set = { id: uid(), exercise: ex, weight: weight, reps: reps };
+      var set = { id: uid(), exercise: ex, weight: weight, reps: reps, dur: dur || null };
       d.sets.push(set);
       this.saveDraft(); this.rebuild();
       return set;
@@ -709,25 +762,25 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     pushSession: async function () {
       var d = this.draft;
       if (!d || !d.sets.length) return false;
-      var payload = d.sets.map(function (x) { return { exercise_id: x.exercise, weight: x.weight, reps: x.reps }; });
+      var payload = d.sets.map(function (x) { return { exercise_id: x.exercise, weight: x.weight, reps: x.reps, duration_s: x.dur || null }; });
       var r = await sb.rpc('push_session', { p_date: d.date, p_sets: payload });
       if (r.error) throw r.error;
       // Affichage immédiat, puis relecture du serveur.
       this.server = this.server.filter(function (s) { return !(s.user === 'a' && s.date === d.date); });
       this.server.push({
         id: 'local-' + uid(), user: 'a', date: d.date, pushed: true, pushedAt: new Date().toISOString(),
-        sets: d.sets.map(function (x) { return { id: x.id, exercise: x.exercise, weight: x.weight, reps: x.reps }; })
+        sets: d.sets.map(function (x) { return { id: x.id, exercise: x.exercise, weight: x.weight, reps: x.reps, dur: x.dur || null }; })
       });
       this.draft = null; this.saveDraft(); this.rebuild();
       try { await this.refresh(); } catch (e) { /* on garde l'affichage local */ }
       return true;
     },
-    addExercise: async function (name, group, bw, uni) {
+    addExercise: async function (name, group, bw, uni, timed) {
       var r = await sb.from('exercises')
-        .insert({ name: name, muscle_group: group, bw: !!bw, unilateral: !!uni })
-        .select('id,name,bw,muscle_group,unilateral').single();
+        .insert({ name: name, muscle_group: group, bw: !!bw && !timed, unilateral: !!uni, timed: !!timed })
+        .select('id,name,bw,muscle_group,unilateral,timed').single();
       if (r.error) throw r.error;
-      var ex = { id: r.data.id, name: r.data.name, bw: !!r.data.bw, uni: !!r.data.unilateral, group: r.data.muscle_group || null };
+      var ex = { id: r.data.id, name: r.data.name, bw: !!r.data.bw, uni: !!r.data.unilateral, timed: !!r.data.timed, group: r.data.muscle_group || null };
       this.exercises.push(ex); this.rebuild();
       return ex;
     },
@@ -755,6 +808,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   }
 
   function exById(id) { return store.data.exercises.find(function (x) { return x.id === id; }); }
+  function isTimed(id) { var e = exById(id); return !!(e && e.timed); }
   function isUni(id) { var e = exById(id); return !!(e && e.uni); }
   function sideFactor(id) { return isUni(id) ? 2 : 1; }
   function groupOf(id) { var e = exById(id); return (e && e.group) || NO_GROUP; }
@@ -766,18 +820,20 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
       if (u !== state.user && !s.pushed) return; // les brouillons de l'autre restent invisibles
       var sets = s.sets.filter(function (x) { return x.exercise === ex; });
       if (!sets.length) return;
-      var bw = isBw(ex), f = sideFactor(ex), maxW = 0, best = 0, vol = 0;
+      var bw = isBw(ex), tm = isTimed(ex), f = sideFactor(ex), maxW = 0, best = 0, vol = 0;
       sets.forEach(function (x) {
         maxW = Math.max(maxW, x.weight);
-        if (bw) { best = Math.max(best, x.reps); vol += x.reps * f; }
+        if (tm) { best = Math.max(best, x.dur || 0); vol += (x.dur || 0) * f; }
+        else if (bw) { best = Math.max(best, x.reps); vol += x.reps * f; }
         else { best = Math.max(best, e1rm(x.weight, x.reps)); vol += x.weight * x.reps * f; }
       });
+      if (tm) maxW = sets.reduce(function (a, x) { return a + (x.dur || 0); }, 0) / sets.length; // durée moyenne par série
       out.push({ date: s.date, t: parse(s.date).getTime(), maxW: maxW, e1rm: best, vol: vol, sets: sets });
     });
     out.sort(function (p, q) { return p.t - q.t; });
     return out;
   }
-  function score(x) { return isBw(x.exercise) ? x.weight * 1000 + x.reps : e1rm(x.weight, x.reps); }
+  function score(x) { return isTimed(x.exercise) ? (x.dur || 0) : isBw(x.exercise) ? x.weight * 1000 + x.reps : e1rm(x.weight, x.reps); }
   function prSetIds(u) {
     var best = {}, ids = new Set();
     store.sessionsOf(u).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; })
@@ -797,7 +853,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   }
 
   /* ---------- État de l'interface ---------- */
-  var state = { user: 'a', view: 'seance', ex: null, weight: 20, reps: 8, metric: 'e1rm', period: 8, cmp: 'all', hmode: 'mine', feedN: 20 };
+  var state = { user: 'a', view: 'seance', ex: null, weight: 20, reps: 8, dur: 30, hfilter: '', metric: 'e1rm', period: 8, cmp: 'all', hmode: 'mine', feedN: 20 };
   var stage = 'load', offline = false, lastRefresh = 0;
 
   function periodStart() { return state.period === 0 ? 0 : Date.now() - state.period * 7 * DAY; }
@@ -846,7 +902,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     var svg = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Courbe d’évolution">';
     nt.ticks.forEach(function (v) {
       svg += '<line class="grid" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '"/>';
-      svg += '<text x="' + (m.l - 8) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end">' + fmt(v, 1) + '</text>';
+      svg += '<text x="' + (m.l - 8) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end">' + (cfg.fmtV ? cfg.fmtV(v) : fmt(v, 1)) + '</text>';
     });
     var nx = W < 420 ? 4 : 6;
     for (var i = 0; i < nx; i++) {
@@ -890,7 +946,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
           hls[i].removeAttribute('visibility');
         }
         rows += '<div class="ro"><span class="dot" style="--c:' + s.color + '"></span><span class="rn">' + esc(s.name) + '</span>' +
-          '<span class="rd">' + fmtShort(p.t) + '</span><span class="rv">' + fmt(p.v, 1) + '<small>' + cfg.unit + '</small></span></div>';
+          '<span class="rd">' + fmtShort(p.t) + '</span><span class="rv">' + (cfg.fmtV ? cfg.fmtV(p.v) : fmt(p.v, 1) + '<small>' + cfg.unit + '</small>') + '</span></div>';
       });
       if (t != null) {
         guide.setAttribute('x1', x(t).toFixed(1)); guide.setAttribute('x2', x(t).toFixed(1));
@@ -959,7 +1015,9 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     }).join('');
   }
   function syncFilters() {
-    var short = isBw(state.ex)
+    var short = isTimed(state.ex)
+      ? { e1rm: 'Durée max', maxW: 'Durée moy.', vol: 'Temps total' }
+      : isBw(state.ex)
       ? { e1rm: 'Reps max', maxW: 'Lest max', vol: 'Total reps' }
       : { e1rm: '1RM est.', maxW: 'Charge max', vol: 'Tonnage' };
     $$('#f-metric button').forEach(function (b) {
@@ -975,28 +1033,33 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   function syncEntry() {
     $('#in-w').value = fmt(state.weight, 2);
     $('#in-r').value = String(state.reps);
-    var ex = exById(state.ex), bw = isBw(state.ex), uni = isUni(state.ex);
+    var ex = exById(state.ex), bw = isBw(state.ex), uni = isUni(state.ex), tm = isTimed(state.ex);
+    $('#in-d').value = fmtClock(state.dur);
+    $('#fld-w').hidden = tm; $('#fld-r').hidden = tm; $('#fld-d').hidden = !tm;
+    $('#timed').checked = tm;
     $('#bw').checked = bw;
     $('#uni').checked = uni;
     $('#ex-group').value = ex && ex.group ? ex.group : '';
     var tags = [curGroup() || '—'];
+    if (tm) tags.push('au temps');
     if (bw) tags.push('poids du corps');
     if (uni) tags.push('unilatéral');
     $('#exset-sum').textContent = 'Réglages · ' + tags.join(' · ');
     $('#lbl-w').innerHTML = (bw ? 'Lest ajouté' : 'Poids') + (uni ? ' par côté' : '') +
       ' <span class="unit">(kg' + (bw ? ', 0 = poids du corps' : '') + ')</span>';
     $('#uni-note').hidden = !uni;
+    $('#uni-note').textContent = tm ? 'Exercice unilatéral : une seule série suffit, sa durée compte pour les deux côtés.' : 'Exercice unilatéral : une seule série suffit, elle compte pour les deux côtés.';
   }
   function prefill() {
     var today = store.todaySession(state.user, false);
     var ts = today ? today.sets.filter(function (x) { return x.exercise === state.ex; }) : [];
-    var w = isBw(state.ex) ? 0 : 20, r = 8;
-    if (ts.length) { w = ts[ts.length - 1].weight; r = ts[ts.length - 1].reps; }
+    var w = isBw(state.ex) || isTimed(state.ex) ? 0 : 20, r = 8, d = 30;
+    if (ts.length) { w = ts[ts.length - 1].weight; r = ts[ts.length - 1].reps; d = ts[ts.length - 1].dur || d; }
     else {
       var l = lastSession(state.user, state.ex);
-      if (l) { w = l.sets[0].weight; r = l.sets[0].reps; }
+      if (l) { w = l.sets[0].weight; r = l.sets[0].reps; d = l.sets[0].dur || d; }
     }
-    state.weight = w; state.reps = r;
+    state.weight = w; state.reps = r; state.dur = d;
     syncEntry();
   }
   function renderSeance() {
@@ -1035,12 +1098,12 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     }
     var html = '';
     byExercise(today.sets).forEach(function (sets, ex) {
-      var bw = isBw(ex), uni = isUni(ex);
+      var bw = isBw(ex), uni = isUni(ex), tm = isTimed(ex);
       html += '<div class="group"><div class="group-head"><h3>' + esc(exName(ex)) + (uni ? ' <span class="pill">Unilatéral</span>' : '') + '</h3><span>' +
-        (bw ? sets.reduce(function (a, s) { return a + s.reps; }, 0) * sideFactor(ex) + ' reps' : fmt(tonnage(sets), 0) + ' kg de tonnage') + '</span></div>';
+        (tm ? fmtDur(sets.reduce(function (a, s) { return a + (s.dur || 0); }, 0) * sideFactor(ex)) + ' au total' : bw ? sets.reduce(function (a, s) { return a + s.reps; }, 0) * sideFactor(ex) + ' reps' : fmt(tonnage(sets), 0) + ' kg de tonnage') + '</span></div>';
       sets.forEach(function (s, i) {
         html += '<div class="set-row"><span class="set-no">' + (i + 1) + '</span>' +
-          '<span class="set-main">' + (bw ? (s.weight ? '+' + fmt(s.weight) + ' kg' : 'PC') : fmt(s.weight) + ' kg') + ' × ' + s.reps + '</span>' +
+          '<span class="set-main">' + (tm ? fmtDur(s.dur) : (bw ? (s.weight ? '+' + fmt(s.weight) + ' kg' : 'PC') : fmt(s.weight) + ' kg') + ' × ' + s.reps) + '</span>' +
           '<span>' + (prs.has(s.id) ? '<span class="pr">PR</span>' : '') + '</span>' +
           '<button type="button" class="del" data-del="' + esc(s.id) + '" aria-label="Supprimer la série ' + (i + 1) + '">×</button></div>';
       });
@@ -1076,16 +1139,32 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   }
 
   /* ---------- Rendu : historique ---------- */
+  // Garde seulement les séries du groupe musculaire choisi (et les séances qui en contiennent).
+  function filterByGroup(list) {
+    if (!state.hfilter) return list;
+    var out = [];
+    list.forEach(function (s) {
+      var sets = s.sets.filter(function (x) { return groupOf(x.exercise) === state.hfilter; });
+      if (sets.length) out.push(Object.assign({}, s, { sets: sets }));
+    });
+    return out;
+  }
   function renderHistorique() {
     var u = state.user;
     $('#ver').textContent = 'Version ' + APP_VERSION + ' · Personnes vues par l’app : ' +
       ['a'].concat(othersKeys()).map(nameOf).join(', ');
+    var gl = groupList();
+    if (state.hfilter && gl.indexOf(state.hfilter) < 0) state.hfilter = '';
+    $('#h-filter').innerHTML = '<option value="">Tous les groupes</option>' + gl.map(function (g) {
+      return '<option value="' + esc(g) + '"' + (g === state.hfilter ? ' selected' : '') + '>' + esc(g) + '</option>';
+    }).join('');
     var grp = state.hmode === 'group';
     $('#h-mine').hidden = grp;
     $('#h-group').hidden = !grp;
     $$('#h-mode button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === state.hmode)); });
     if (grp) { renderFeed(); return; }
     var sessions = store.sessionsOf(u).slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    sessions = filterByGroup(sessions);
     var prs = prSetIds(u);
     var ws = weekStart(iso(new Date()));
     var pd = parse(ws); pd.setDate(pd.getDate() - 7);
@@ -1100,7 +1179,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     }
     $('#weeks').innerHTML = cell('Cette semaine', agg(ws)) + cell('Semaine dernière', agg(pws));
 
-    if (!sessions.length) { $('#sessions').innerHTML = '<div class="empty">Pas encore de séance enregistrée.</div>'; return; }
+    if (!sessions.length) { $('#sessions').innerHTML = '<div class="empty">' + (state.hfilter ? 'Aucune séance avec un exercice de ce groupe.' : 'Pas encore de séance enregistrée.') + '</div>'; return; }
     $('#sessions').innerHTML = sessions.map(function (s) {
       var groups = byExercise(s.sets), prCount = s.sets.filter(function (x) { return prs.has(x.id); }).length;
       var body = '';
@@ -1110,21 +1189,21 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
       });
       return '<details class="sess"><summary><span class="d">' + esc(fmtDay(s.date)) + (prCount ? ' <span class="pr">PR</span>' : '') + (s.pushed ? '' : ' <span class="pill">Brouillon</span>') + '</span>' +
         '<span class="m">' + groups.size + ' exercice' + (groups.size > 1 ? 's' : '') + ' · ' + s.sets.length + ' séries</span>' +
-        '<span class="t">' + fmt(tonnage(s.sets) / 1000, 1) + '<small>t</small></span></summary><div class="body">' + body + '</div></details>';
+        '<span class="t">' + sessTotal(s) + '</span></summary><div class="body">' + body + '</div></details>';
     }).join('');
   }
 
   /* ---------- Rendu : fil du groupe ---------- */
   // Les séances envoyées de tout le monde, de la plus récente à la plus ancienne (ton brouillon n'en fait pas partie).
   function renderFeed() {
-    var all = store.data.sessions.filter(function (s) { return s.pushed && s.sets.length; })
+    var all = filterByGroup(store.data.sessions.filter(function (s) { return s.pushed && s.sets.length; }))
       .sort(function (p, q) {
         if (p.date !== q.date) return p.date < q.date ? 1 : -1;
         return (q.pushedAt || '') > (p.pushedAt || '') ? 1 : -1;
       });
     var more = $('#feed-more');
     if (!all.length) {
-      $('#feed').innerHTML = '<div class="empty">Aucune séance envoyée pour l’instant. Elles apparaîtront ici dès que quelqu’un en envoie une.</div>';
+      $('#feed').innerHTML = '<div class="empty">' + (state.hfilter ? 'Aucune séance envoyée avec un exercice de ce groupe.' : 'Aucune séance envoyée pour l’instant. Elles apparaîtront ici dès que quelqu’un en envoie une.') + '</div>';
       more.hidden = true;
       return;
     }
@@ -1143,14 +1222,14 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
       return '<details class="sess"><summary><span class="d"><span class="dot" style="--c:' + colorOf(s.user) + '"></span>' +
         esc(nameOf(s.user)) + (s.user === 'a' ? ' <span class="pill">Toi</span>' : '') + (prCount ? ' <span class="pr">PR</span>' : '') + '</span>' +
         '<span class="m">' + esc(fmtDay(s.date)) + ' · ' + esc(zones.join(', ')) + ' · ' + s.sets.length + ' série' + (s.sets.length > 1 ? 's' : '') + '</span>' +
-        '<span class="t">' + fmt(tonnage(s.sets) / 1000, 1) + '<small>t</small></span></summary><div class="body">' + body + '</div></details>';
+        '<span class="t">' + sessTotal(s) + '</span></summary><div class="body">' + body + '</div></details>';
     }).join('');
     more.hidden = all.length <= shown.length;
   }
 
   /* ---------- Rendu : progrès ---------- */
   function renderProgres() {
-    var u = state.user, m = metricsFor(state.ex)[state.metric], start = periodStart(), bwEx = isBw(state.ex);
+    var u = state.user, m = metricsFor(state.ex)[state.metric], start = periodStart(), bwEx = isBw(state.ex), tmEx = isTimed(state.ex);
     var all = exSeries(u, state.ex);
     var pts = all.filter(function (p) { return p.t >= start; });
     var rec = all.length ? Math.max.apply(null, all.map(function (p) { return p.e1rm; })) : null;
@@ -1160,19 +1239,19 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
       delta = l - f; pct = f > 0 ? (l / f - 1) * 100 : null;
     }
     $('#p-stats').innerHTML =
-      '<div class="stat"><div class="v">' + (rec == null ? '—' : fmt(rec, bwEx ? 0 : 1) + '<small>' + (bwEx ? 'reps' : 'kg') + '</small>') + '</div><div class="k">' + (bwEx ? 'Record de reps' : 'Record 1RM est.') + '</div></div>' +
-      '<div class="stat"><div class="v' + (delta > 0 ? ' g' : '') + '">' + (delta == null ? '—' : sgn(delta, 1) + '<small>' + m.unit + '</small>') + '</div><div class="k">' + m.label + ' ' + periodLabel() + (pct == null ? '' : ' (' + sgn(pct, 1) + ' %)') + '</div></div>' +
+      '<div class="stat"><div class="v">' + (rec == null ? '—' : tmEx ? fmtDur(rec) : fmt(rec, bwEx ? 0 : 1) + '<small>' + (bwEx ? 'reps' : 'kg') + '</small>') + '</div><div class="k">' + (tmEx ? 'Record de durée' : bwEx ? 'Record de reps' : 'Record 1RM est.') + '</div></div>' +
+      '<div class="stat"><div class="v' + (delta > 0 ? ' g' : '') + '">' + (delta == null ? '—' : tmEx ? (delta === 0 ? '0 s' : (delta > 0 ? '+' : '−') + fmtDur(Math.abs(delta))) : sgn(delta, 1) + '<small>' + m.unit + '</small>') + '</div><div class="k">' + m.label + ' ' + periodLabel() + (pct == null ? '' : ' (' + sgn(pct, 1) + ' %)') + '</div></div>' +
       '<div class="stat"><div class="v">' + pts.length + '</div><div class="k">séance' + (pts.length > 1 ? 's' : '') + ' ' + periodLabel() + '</div></div>';
-    $('#p-label').textContent = m.label + ' · ' + exName(state.ex) + ' (' + m.unit + ')';
+    $('#p-label').textContent = m.label + ' · ' + exName(state.ex) + (m.unit ? ' (' + m.unit + ')' : '');
     drawChart($('#p-chart'), $('#p-readout'), {
-      area: true, unit: m.unit,
+      area: true, unit: m.unit, fmtV: m.f,
       series: [{ name: nameOf(u), color: colorOf(u), pts: pts.map(function (p) { return { t: p.t, v: p[m.key] }; }) }]
     });
   }
 
   /* ---------- Rendu : comparaison ---------- */
   function renderComparer() {
-    var m = metricsFor(state.ex)[state.metric], start = periodStart(), now = Date.now(), bwEx = isBw(state.ex);
+    var m = metricsFor(state.ex)[state.metric], start = periodStart(), now = Date.now(), bwEx = isBw(state.ex), tmEx = isTimed(state.ex);
     var others = othersKeys();
     $('#c-pick').hidden = others.length < 2;
     if (others.length >= 2) {
@@ -1183,11 +1262,11 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
       }).join('');
     }
     var keys = ['a'].concat(state.cmp !== 'all' && USERS[state.cmp] ? [state.cmp] : others);
-    $('#c-label').textContent = m.label + ' · ' + exName(state.ex) + ' (' + m.unit + ')';
+    $('#c-label').textContent = m.label + ' · ' + exName(state.ex) + (m.unit ? ' (' + m.unit + ')' : '');
     var seriesAll = {};
     keys.forEach(function (k) { seriesAll[k] = exSeries(k, state.ex); });
     drawChart($('#c-chart'), $('#c-readout'), {
-      area: false, unit: m.unit,
+      area: false, unit: m.unit, fmtV: m.f,
       series: keys.map(function (k) {
         return {
           name: nameOf(k), color: colorOf(k),
@@ -1214,7 +1293,13 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     }
     var st = {};
     keys.forEach(function (k) { st[k] = stats(k); });
-    var rows = bwEx ? [
+    var rows = tmEx ? [
+      { k: 'e1rm', label: 'Durée max sur une série', f: fmtDur, diff: 'dur' },
+      { k: 'maxW', label: 'Durée moyenne par série', f: fmtDur, diff: 'dur' },
+      { k: 'volWk', label: 'Temps par semaine', f: fmtDur, diff: '%' },
+      { k: 'freq', label: 'Séances par semaine', unit: '', d: 1, diff: '%' },
+      { k: 'prog', label: 'Progression de la durée max ' + periodLabel(), unit: '%', d: 1, diff: null, signed: true }
+    ] : bwEx ? [
       { k: 'e1rm', label: 'Reps max sur une série', unit: 'reps', d: 0, diff: 'reps' },
       { k: 'maxW', label: 'Lest max', unit: 'kg', d: 1, diff: 'kg' },
       { k: 'volWk', label: 'Reps par semaine', unit: 'reps', d: 0, diff: '%' },
@@ -1239,12 +1324,12 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
           var hi = ranked[0].v, lo = ranked[1].v, p = (hi / lo - 1) * 100;
           chip = p < 1 ? '<span class="lead eq">Égalité</span>'
             : '<span class="lead" style="--c:' + colorOf(ranked[0].k) + '">' + esc(nameOf(ranked[0].k)) + ' +' +
-              (r.diff === '%' ? Math.round(p) + ' %' : fmt(hi - lo, 1) + ' ' + r.diff) + '</span>';
+              (r.diff === '%' ? Math.round(p) + ' %' : r.diff === 'dur' ? fmtDur(hi - lo) : fmt(hi - lo, 1) + ' ' + r.diff) + '</span>';
         }
       }
       function bar(k, v) {
         var w = v == null || max === 0 ? 0 : Math.abs(v) / max * 100;
-        var txt = v == null ? '—' : (r.signed ? sgn(v, r.d) : fmt(v, r.d)) + (r.unit ? '<small>' + r.unit + '</small>' : '');
+        var txt = v == null ? '—' : r.f ? r.f(v) : (r.signed ? sgn(v, r.d) : fmt(v, r.d)) + (r.unit ? '<small>' + r.unit + '</small>' : '');
         return '<div class="bar-row" style="--c:' + colorOf(k) + '"><span class="who">' + esc(nameOf(k)) + '</span>' +
           '<span class="track"><span class="fill" style="width:' + w.toFixed(1) + '%"></span></span><span class="val">' + txt + '</span></div>';
       }
@@ -1321,6 +1406,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     if (!b) return;
     state.ex = b.dataset.ex; fillSelect(); prefill(); renderSeance();
   });
+  $('#h-filter').addEventListener('change', function (e) { state.hfilter = e.target.value; state.feedN = 20; renderHistorique(); });
   $('#c-who').addEventListener('click', function (e) {
     var b = e.target.closest('button[data-cmp]');
     if (b) { state.cmp = b.dataset.cmp; renderComparer(); }
@@ -1340,8 +1426,8 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     var btn = $('#add-ex button[type="submit"]');
     btn.disabled = true;
     try {
-      var ex = await store.addExercise(name, group, $('#new-bw').checked, $('#new-uni').checked);
-      inp.value = ''; $('#new-bw').checked = false; $('#new-uni').checked = false; $('#newex').open = false;
+      var ex = await store.addExercise(name, group, $('#new-bw').checked, $('#new-uni').checked, $('#new-timed').checked);
+      inp.value = ''; $('#new-bw').checked = false; $('#new-uni').checked = false; $('#new-timed').checked = false; $('#newex').open = false;
       state.ex = ex.id; fillSelect(); prefill(); renderSeance();
       toast('Exercice ajouté : ' + name);
     } catch (err) {
@@ -1351,12 +1437,16 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
 
   // Réglages de l'exercice courant (groupe, poids du corps, unilatéral).
   async function patchExercise(patch) {
+    // « Au temps » et « Poids du corps » s'excluent : on décoche l'un quand on coche l'autre.
+    if (patch.timed) patch.bw = false;
+    if (patch.bw) patch.timed = false;
     var p = store.updateExercise(state.ex, patch);
-    if ('bw' in patch) state.weight = patch.bw ? 0 : 20;
+    if ('bw' in patch || 'timed' in patch) { state.weight = (patch.bw || patch.timed) ? 0 : 20; if (patch.timed) state.dur = 30; }
     fillSelect(); syncEntry(); renderSeance();
     try { await p; } catch (err) { toast('Modification impossible : ' + errText(err)); fillSelect(); syncEntry(); renderSeance(); }
   }
   $('#bw').addEventListener('change', function (e) { patchExercise({ bw: e.target.checked }); });
+  $('#timed').addEventListener('change', function (e) { patchExercise({ timed: e.target.checked }); });
   $('#uni').addEventListener('change', function (e) { patchExercise({ uni: e.target.checked }); });
   $('#ex-group').addEventListener('change', function (e) { patchExercise({ group: e.target.value || null }); });
   fillGroupOptions();
@@ -1367,6 +1457,9 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     if (b.dataset.w) {
       var w = parseNum($('#in-w').value); if (!isFinite(w)) w = state.weight;
       state.weight = Math.max(0, Math.round((w + Number(b.dataset.w)) * 100) / 100); syncEntry();
+    } else if (b.dataset.d) {
+      var d0 = parseDur($('#in-d').value); if (!isFinite(d0)) d0 = state.dur;
+      state.dur = Math.max(1, d0 + Number(b.dataset.d)); syncEntry();
     } else if (b.dataset.r) {
       var r = parseInt($('#in-r').value, 10); if (!isFinite(r)) r = state.reps;
       state.reps = Math.max(1, r + Number(b.dataset.r)); syncEntry();
@@ -1374,6 +1467,17 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   });
   $('#entry').addEventListener('submit', function (e) {
     e.preventDefault();
+    if (isTimed(state.ex)) {
+      var dd = parseDur($('#in-d').value);
+      if (!isFinite(dd) || dd < 1) { toast('Indique une durée valide (ex. 0:45 ou 45).'); return; }
+      state.dur = dd;
+      var tset = store.addSet(state.user, state.ex, 0, 1, dd);
+      var tn = store.todaySession(state.user, false).sets.filter(function (x) { return x.exercise === state.ex; }).length;
+      if (prSetIds(state.user).has(tset.id)) toast('Nouveau record · ' + fmtDur(dd), true);
+      else toast('Série ' + tn + ' enregistrée · ' + fmtDur(dd));
+      confirming = false; syncEntry(); renderSeance();
+      return;
+    }
     var w = parseNum($('#in-w').value), r = parseInt($('#in-r').value, 10);
     if (!isFinite(w) || w < 0) { toast('Indique un poids valide.'); return; }
     if (!isFinite(r) || r < 1) { toast('Indique au moins une répétition.'); return; }
@@ -1387,7 +1491,7 @@ main { padding-block: 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
     else toast('Série ' + n + ' enregistrée · ' + load + ' × ' + r);
     confirming = false; syncEntry(); renderSeance();
   });
-  ['#in-w', '#in-r'].forEach(function (id) {
+  ['#in-w', '#in-r', '#in-d'].forEach(function (id) {
     $(id).addEventListener('focus', function (e) { e.target.select(); });
   });
   $('#today').addEventListener('click', function (e) {
